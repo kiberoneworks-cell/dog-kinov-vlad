@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Пародия на динозаврика: Кодер против дедлайнов</title>
+    <style>
+        * {
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            background: #1a1e2c;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Courier New', monospace;
+            margin: 0;
+            padding: 20px;
+        }
+        .game-container {
+            background: #2a2f3f;
+            padding: 20px;
+            border-radius: 24px;
+            box-shadow: 0 20px 35px rgba(0,0,0,0.3);
+        }
+        canvas {
+            display: block;
+            margin: 0 auto;
+            border-radius: 16px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.2);
+            cursor: pointer;
+        }
+        .info {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            margin-top: 15px;
+            padding: 0 10px;
+            color: #eee;
+            font-weight: bold;
+        }
+        .score-box {
+            background: #0f121c;
+            padding: 6px 15px;
+            border-radius: 40px;
+            font-size: 1.3rem;
+        }
+        .status {
+            background: #0f121c;
+            padding: 6px 15px;
+            border-radius: 40px;
+            font-size: 0.9rem;
+        }
+        button {
+            background: #4c6ef5;
+            border: none;
+            font-family: inherit;
+            font-weight: bold;
+            padding: 6px 16px;
+            border-radius: 30px;
+            color: white;
+            cursor: pointer;
+            transition: 0.2s;
+            font-size: 0.9rem;
+        }
+        button:hover {
+            background: #5f7bf6;
+            transform: scale(0.97);
+        }
+        .controls {
+            margin-top: 15px;
+            text-align: center;
+            font-size: 0.8rem;
+            color: #aaa;
+        }
+        @media (max-width: 550px) {
+            .info { flex-wrap: wrap; gap: 10px; justify-content: center; }
+            .score-box, .status { font-size: 1rem; }
+        }
+    </style>
+</head>
+<body>
+<div>
+    <div class="game-container">
+        <canvas id="gameCanvas" width="800" height="300" style="width:100%; height:auto; max-width:800px; aspect-ratio:800/300"></canvas>
+        <div class="info">
+            <div class="score-box">📝 Код: <span id="scoreValue">0</span> строк</div>
+            <div class="status" id="statusText">🏃‍♂️ Жми ПРОБЕЛ</div>
+            <button id="resetBtn">🔄 Рестарт</button>
+        </div>
+        <div class="controls">
+            ␣ Пробел / Тап по экрану — прыжок (баги не любят, когда высоко)
+        </div>
+    </div>
+    <div style="text-align: center; margin-top: 15px; font-size:12px; color:#8f94b0;">
+        ⚡ Пародия на Google Dino — вместо динозавра тимлид в тапках, вместо кактусов — баги 🐞
+    </div>
+</div>
+
+<script>
+    (function(){
+        // ------ пародийная канва ------
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // размеры
+        let width = 800, height = 300;
+        canvas.width = width;
+        canvas.height = height;
+        
+        // ----- персонаж (не динозавр, а чувак с ноутом) -----
+        const PLAYER_WIDTH = 28;
+        const PLAYER_HEIGHT = 32;
+        let player = {
+            x: 70,
+            y: height - PLAYER_HEIGHT - 8, // земля
+            width: PLAYER_WIDTH,
+            height: PLAYER_HEIGHT,
+            ySpeed: 0,
+            isJumping: false,
+            groundY: height - PLAYER_HEIGHT - 8
+        };
+        
+        // препятствия — "баги" (пародия на кактусы)
+        let obstacles = [];
+        const OBSTACLE_WIDTH = 20;
+        const OBSTACLE_HEIGHT = 28;
+        let frameCounter = 0;
+        let spawnGap = 75;   // через сколько кадров спавнить новый баг
+        let gameSpeed = 5;    // скорость движения (увеличивается со счётом)
+        
+        // игровой статус
+        let gameOver = false;
+        let score = 0;        // строки кода = очки
+        let highScore = localStorage.getItem('dinoParodyHigh') || 0;
+        
+        // гравитация
+        const GRAVITY = 0.8;
+        const JUMP_POWER = -12;
+        
+        // дом элементы
+        const scoreSpan = document.getElementById('scoreValue');
+        const statusDiv = document.getElementById('statusText');
+        const resetBtn = document.getElementById('resetBtn');
+        
+        // ------ функции ------
+        function updateUI() {
+            scoreSpan.innerText = Math.floor(score);
+            if(gameOver) {
+                statusDiv.innerHTML = '💀 КРАШ ПРОГИ 💀 Нажми рестарт';
+            } else {
+                statusDiv.innerHTML = '🐧 Кодим дальше...';
+            }
+        }
+        
+        // прыжок
+        function jump() {
+            if(gameOver) return;
+            // можно прыгать только если на земле
+            if (!player.isJumping && player.y >= player.groundY - 0.5) {
+                player.ySpeed = JUMP_POWER;
+                player.isJumping = true;
+                // звуковой эффект (пародийный "буп")
+                playBoop();
+            }
+        }
+        
+        // беззвучный "буп" через AudioContext? но можно просто вибрацию или без, но добавим визуальный эффект
+        function playBoop() {
+            // опционально: ничего страшного если нет звука, просто шутка
+            if ('vibrate' in navigator && !gameOver) {
+                navigator.vibrate(20);
+            }
+        }
+        
+        // сброс игры
+        function resetGame() {
+            gameOver = false;
+            score = 0;
+            gameSpeed = 5;
+            spawnGap = 75;
+            frameCounter = 0;
+            obstacles = [];
+            player.y = player.groundY;
+            player.ySpeed = 0;
+            player.isJumping = false;
+            updateUI();
+        }
+        
+        // обновление логики
+        function update() {
+            if(gameOver) return;
+            
+            // 1. физика прыжка
+            player.ySpeed += GRAVITY;
+            player.y += player.ySpeed;
+            if (player.y >= player.groundY) {
+                player.y = player.groundY;
+                player.isJumping = false;
+                player.ySpeed = 0;
+            }
+            if (player.y < 0) {
+                player.y = 0;
+                if(player.ySpeed < 0) player.ySpeed = 0;
+            }
+            
+            // 2. скорость игры растет со счётом (пародия на растущую сложность)
+            let dynamicSpeed = gameSpeed + Math.floor(score / 400);
+            if(dynamicSpeed > 12) dynamicSpeed = 12;
+            
+            // 3. движение препятствий
+            for(let i=0; i<obstacles.length; i++) {
+                obstacles[i].x -= dynamicSpeed;
+            }
+            // убрать уехавшие
+            obstacles = obstacles.filter(obs => obs.x + OBSTACLE_WIDTH > 0);
+            
+            // 4. спавн новых багов (пародия на кактусы)
+            if(frameCounter >= spawnGap) {
+                frameCounter = 0;
+                // уменьшаем интервал спавна с ростом счета (но не меньше 32)
+                let newGap = Math.max(38, 75 - Math.floor(score / 250));
+                spawnGap = newGap;
+                
+                obstacles.push({
+                    x: width,
+                    y: height - OBSTACLE_HEIGHT - 8,
+                    width: OBSTACLE_WIDTH,
+                    height: OBSTACLE_HEIGHT
+                });
+            } else {
+                frameCounter++;
+            }
+            
+            // 5. коллизия (прямоугольники) и очки
+            for(let obs of obstacles) {
+                // проверка столкновения (пиксельная простота)
+                if (player.x < obs.x + obs.width &&
+                    player.x + player.width > obs.x &&
+                    player.y < obs.y + obs.height &&
+                    player.y + player.height > obs.y) {
+                    gameOver = true;
+                    if(score > highScore) {
+                        highScore = Math.floor(score);
+                        localStorage.setItem('dinoParodyHigh', highScore);
+                    }
+                    updateUI();
+                    return;
+                }
+            }
+            
+            // 6. начисление очков за каждый кадр (как в оригинале)
+            score += 0.2;
+            updateUI();
+        }
+        
+        // ------ отрисовка всей пародии ------
+        function draw() {
+            ctx.clearRect(0, 0, width, height);
+            
+            // --- земля (пародийная серая полоска) ---
+            ctx.fillStyle = "#3a3f55";
+            ctx.fillRect(0, height - 10, width, 10);
+            ctx.fillStyle = "#5f6a8a";
+            for(let i=0; i<12; i++) {
+                ctx.fillRect(i*70, height-14, 25, 4);
+            }
+            
+            // --- препятствия: баги (злобные жучки) ---
+            for(let obs of obstacles) {
+                // тело бага
+                ctx.fillStyle = "#8b5a2b";
+                ctx.shadowBlur = 0;
+                ctx.fillRect(obs.x, obs.y, OBSTACLE_WIDTH, OBSTACLE_HEIGHT);
+                ctx.fillStyle = "#4a2a1a";
+                ctx.fillRect(obs.x+4, obs.y-6, 12, 8);
+                // глазки
+                ctx.fillStyle = "white";
+                ctx.fillRect(obs.x+5, obs.y-3, 4, 4);
+                ctx.fillRect(obs.x+12, obs.y-3, 4, 4);
+                ctx.fillStyle = "#000";
+                ctx.fillRect(obs.x+6, obs.y-2, 2, 2);
+                ctx.fillRect(obs.x+13, obs.y-2, 2, 2);
+                // усы
+                ctx.beginPath();
+                ctx.moveTo(obs.x+2, obs.y-2);
+                ctx.lineTo(obs.x-3, obs.y-6);
+                ctx.lineTo(obs.x+1, obs.y-4);
+                ctx.fillStyle = "#2c1e0e";
+                ctx.fill();
+                ctx.beginPath();
+                ctx.moveTo(obs.x+18, obs.y-2);
+                ctx.lineTo(obs.x+25, obs.y-6);
+                ctx.lineTo(obs.x+21, obs.y-4);
+                ctx.fill();
+                
+                // надпись "BUG"
+                ctx.font = "bold 10px monospace";
+                ctx.fillStyle = "#ffcc88";
+                ctx.shadowBlur = 0;
+                ctx.fillText("🐞", obs.x+5, obs.y-5);
+            }
+            
+            // --- игрок: программист в тапках (пародия на динозаврика) ---
+            // тело
+            ctx.fillStyle = "#3a6ea5";
+            ctx.fillRect(player.x, player.y, PLAYER_WIDTH, PLAYER_HEIGHT);
+            // голова (с волосами)
+            ctx.fillStyle = "#e9c6a3";
+            ctx.fillRect(player.x+4, player.y-8, 20, 12);
+            ctx.fillStyle = "#2f2e2e";
+            ctx.fillRect(player.x+8, player.y-12, 12, 6);
+            // лицо
+            ctx.fillStyle = "white";
+            ctx.fillRect(player.x+6, player.y-3, 6, 6);
+            ctx.fillRect(player.x+16, player.y-3, 6, 6);
+            ctx.fillStyle = "#0a0a0a";
+            ctx.fillRect(player.x+7, player.y-2, 3, 3);
+            ctx.fillRect(player.x+17, player.y-2, 3, 3);
+            // очки (гиковские)
+            ctx.beginPath();
+            ctx.arc(player.x+9, player.y, 5, 0, Math.PI*2);
+            ctx.arc(player.x+19, player.y, 5, 0, Math.PI*2);
+            ctx.strokeStyle = "#111";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            // ноутбук в руках
+            ctx.fillStyle = "#888";
+            ctx.fillRect(player.x+22, player.y+12, 12, 8);
+            ctx.fillStyle = "#cddc39";
+            ctx.fillRect(player.x+23, player.y+13, 10, 6);
+            ctx.fillStyle = "#000";
+            ctx.font = "8px monospace";
+            ctx.fillText("</>", player.x+25, player.y+20);
+            
+            // тапки
+            ctx.fillStyle = "#b97f44";
+            ctx.fillRect(player.x+2, player.y+PLAYER_HEIGHT-4, 8, 6);
+            ctx.fillRect(player.x+18, player.y+PLAYER_HEIGHT-4, 8, 6);
+            
+            // эмоция, если game over
+            if(gameOver){
+                ctx.font = "bold 20px monospace";
+                ctx.fillStyle = "#e03a3e";
+                ctx.shadowBlur = 0;
+                ctx.fillText("💥 BSOD 💥", width/2-70, 50);
+                ctx.font = "12px monospace";
+                ctx.fillStyle = "#f5a97f";
+                ctx.fillText("Нажми 'Рестарт' или F5", width/2-90, 90);
+            }
+            
+            // отображение рекорда
+            ctx.font = "12px 'Courier New'";
+            ctx.fillStyle = "#d8dee9";
+            ctx.fillText("🏆 Рекорд: "+Math.floor(highScore)+" строк", width-120, 25);
+            
+            // облачко пародии
+            ctx.font = "italic 10px monospace";
+            ctx.fillStyle = "#c0caf5";
+            ctx.fillText("баги incoming...", width-100, 55);
+        }
+        
+        // анимационный цикл
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // ----- обработчики -----
+        function handleJump(e) {
+            // пробел / клик по канвасу/ тап
+            if(e.type === 'keydown') {
+                if(e.code === 'Space' || e.code === 'ArrowUp') {
+                    e.preventDefault();
+                    jump();
+                }
+                // рестарт по R клавише
+                if(e.code === 'KeyR') {
+                    e.preventDefault();
+                    resetGame();
+                }
+            } else {
+                // клик / тач
+                jump();
+            }
+        }
+        
+        // события
+        window.addEventListener('keydown', handleJump);
+        canvas.addEventListener('click', (e) => {
+            e.preventDefault();
+            jump();
+        });
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            jump();
+        });
+        resetBtn.addEventListener('click', () => {
+            resetGame();
+        });
+        
+        // инициализируем игру
+        resetGame();
+        gameLoop();
+    })();
+</script>
+</body>
+</html>
